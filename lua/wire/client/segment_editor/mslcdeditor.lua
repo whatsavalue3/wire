@@ -84,17 +84,22 @@ local function TransformOffset(self,x,y)
 end
 
 
-local function PushTransform(self,XX,XY,YX,YY)
-	self.TransformStack[#self.TransformStack + 1] = {self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY}
+local function PushTransform(self,X,Y,XX,XY,YX,YY)
+	self.TransformStack[#self.TransformStack + 1] = {self.LocalX,self.LocalY,self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY}
 	local oXX = self.LocalXX
 	local oXY = self.LocalXY
 	local oYX = self.LocalYX
 	local oYY = self.LocalYY
 	
+	local nX = X*oXX+Y*oXY
+	local nY = X*oYX+Y*oYY
 	local nXX = oXX*XX + oXY*YX
 	local nXY = oXY*YY + oXX*XY
 	local nYX = oYX*XX + oYY*YX
 	local nYY = oYY*YY + oYX*XY
+	
+	self.LocalX = self.LocalX+nX
+	self.LocalY = self.LocalY+nY
 	
 	self.LocalXX = nXX
 	self.LocalXY = nXY
@@ -103,33 +108,37 @@ local function PushTransform(self,XX,XY,YX,YY)
 end
 
 local function PopTransform(self)
-	self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY = unpack(self.TransformStack[#self.TransformStack])
+	self.LocalX,self.LocalY,self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY = unpack(self.TransformStack[#self.TransformStack])
 	self.TransformStack[#self.TransformStack] = nil
 end
 
-local function PolyDimensions(self,poly,tlocal)
-	self.LocalX = self.LocalX + tlocal[1]
-	self.LocalY = self.LocalY + tlocal[2]
-	local minx, miny = Transform(self, poly[1].x, poly[1].y)
+local function ResetTransform(self)
+	self.LocalX,self.LocalY,self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY = 0,0,1,0,0,1
+	self.TransformStack = {}
+end
+
+local function PolyDimensions(self,poly)
+	PushTransform(self,poly.X,poly.Y,1,0,0,1)
+	local minx, miny = Transform(self, poly.Poly[1].x, poly.Poly[1].y)
 	local maxx, maxy = minx, miny
-	for i, v in ipairs(poly) do
+	for i, v in ipairs(poly.Poly) do
 		x, y = Transform(self, v.x, v.y)
 		minx, miny = math.min(minx, x), math.min(miny, y)
 		maxx, maxy = math.max(maxx, x), math.max(maxy, y)
 	end
-	self.LocalX = self.LocalX - tlocal[1]
-	self.LocalY = self.LocalY - tlocal[2]
+	PopTransform(self)
 	return minx, miny, maxx, maxy
 end
 
-local function MatrixDimensions(self,matrix,tlocal)
-	self.LocalX = self.LocalX + tlocal[1]
-	self.LocalY = self.LocalY + tlocal[2]
-	local minx, miny = Transform(self, 0, 0)
-	local maxx, maxy = Transform(self, matrix.W*matrix.OffsetX,matrix.H*matrix.OffsetY)
-	self.LocalX = self.LocalX - tlocal[1]
-	self.LocalY = self.LocalY - tlocal[2]
-	return minx, miny, maxx, maxy
+local function MatrixDimensions(self,matrix)
+	PushTransform(self,matrix.X,matrix.Y,1,0,0,1)
+	local w,h = matrix.W*matrix.OffsetX,matrix.H*matrix.OffsetY
+	local x1,y1 = Transform(self,0,0)
+	local x2,y2 = Transform(self,w,0)
+	local x3,y3 = Transform(self,w,h)
+	local x4,y4 = Transform(self,0,h)
+	PopTransform(self)
+	return math.min(x1,x2,x3,x4), math.min(y1,y2,y3,y4), math.max(x1,x2,x3,x4), math.max(y1,y2,y3,y4)
 end
 
 function LoopToTris(poly)
@@ -199,20 +208,7 @@ end
 
 local function DrawPoly(self,poly)
 	local selected = poly == self.SelectedSegment
-	local transformedLocal = TransformOffset(self,poly.X or 0,poly.Y or 0)
-	
-	local x, y = self:LocalToScreen(0,0)
-	local m = Matrix()
-	m:Translate(Vector(x,y,0))
-	m:Mul(Matrix({
-		{self.LocalXX,self.LocalXY,0,self.LocalX + transformedLocal[1]},
-		{self.LocalYX,self.LocalYY,0,self.LocalY + transformedLocal[2]},
-		{0,0,1,0},
-		{0,0,0,1}
-	}))
-	m:Translate(Vector(-x,-y,0))
-	cam.PushModelMatrix(m)
-	--surface.DrawPoly(poly.Poly)
+	PushTransform(self,poly.X or 0,poly.Y or 0,1,0,0,1)
 	local origdraw = surface.GetDrawColor()
 	if selected then
 		surface.SetDrawColor(255,192,192,255)
@@ -222,59 +218,41 @@ local function DrawPoly(self,poly)
 	
 	for i,p in ipairs(poly.Poly) do
 		local op = poly.Poly[i%#poly.Poly+1]
-		surface.DrawLine(p.x-0.5,p.y-0.5,op.x-0.5,op.y-0.5)
+		local x1,y1 = Transform(self,p.x-0.5,p.y-0.5)
+		local x2,y2 = Transform(self,op.x-0.5,op.y-0.5)
+		surface.DrawLine(x1+self.Zoom/2,y1+self.Zoom/2,x2+self.Zoom/2,y2+self.Zoom/2)
 	end
 	
 	surface.SetDrawColor(255,255,0,255)
 	for i,p in ipairs(poly.Poly) do
 		local selectedvert = i == self.SelectedVert and selected
 		local m = Matrix()
-		m:Translate(Vector(x+p.x,y+p.y,0))
-		m:Scale(Vector(1/self.Zoom,1/self.Zoom,0))
-		m:Translate(Vector(-x,-y,0))
-		cam.PushModelMatrix(m, true)
+		local px,py = Transform(self,p.x,p.y)
 		if selectedvert then
 			surface.SetDrawColor(255,0,0,255)
-			surface.DrawRect(-4,-4,8,8)
+			surface.DrawRect(px-4,py-4,8,8)
 			surface.SetDrawColor(255,255,0,255)
 		else
-			surface.DrawRect(-4,-4,8,8)
+			surface.DrawRect(px-4,py-4,8,8)
 		end
-		cam.PopModelMatrix()
 	end
 	if selected then
 		surface.SetDrawColor(0,255,255,255)
 	else
 		surface.SetDrawColor(0,255,0,255)
 	end
-	m = Matrix()
-	m:Translate(Vector(x-4.0/self.Zoom,y-4.0/self.Zoom,0))
-	m:Scale(Vector(1/self.Zoom,1/self.Zoom,0))
-	m:Translate(Vector(-x,-y,0))
-	cam.PushModelMatrix(m, true)
-	surface.DrawRect(0,0,8,8)
-	cam.PopModelMatrix()
+	local px,py = Transform(self,0,0)
+	surface.DrawRect(px,py,8,8)
 	surface.SetDrawColor(origdraw)
-	cam.PopModelMatrix()
+	PopTransform(self)
 	
-	return PolyDimensions(self,poly.Poly,transformedLocal)
+	return PolyDimensions(self,poly)
 end
 
 local function DrawMatrix(self,matrix)
 	local selected = matrix == self.SelectedSegment
-	local transformedLocal = TransformOffset(self,matrix.X or 0,matrix.Y or 0)
 	
-	local x, y = self:LocalToScreen(0,0)
-	local m = Matrix()
-	m:Translate(Vector(x,y,0))
-	m:Mul(Matrix({
-		{self.LocalXX,self.LocalXY,0,self.LocalX + transformedLocal[1]},
-		{self.LocalYX,self.LocalYY,0,self.LocalY + transformedLocal[2]},
-		{0,0,1,0},
-		{0,0,0,1}
-	}))
-	m:Translate(Vector(-x,-y,0))
-	cam.PushModelMatrix(m)
+	PushTransform(self,matrix.X or 0,matrix.Y or 0,1,0,0,1)
 	
 	local origdraw = surface.GetDrawColor()
 	
@@ -283,9 +261,21 @@ local function DrawMatrix(self,matrix)
 	else
 		--surface.SetDrawColor(255,255,255,255)
 	end
+	
 	for y = 0,matrix.H-1 do
 		for x = 0,matrix.W-1 do
-			surface.DrawRect(x*matrix.OffsetX,y*matrix.OffsetY,matrix.ScaleW,matrix.ScaleH)
+			local ax,ay = x*matrix.OffsetX,y*matrix.OffsetY
+			local bx,by = ax+matrix.ScaleW,ay+matrix.ScaleH
+			local x1,y1 = Transform(self,ax,ay)
+			local x2,y2 = Transform(self,ax,by)
+			local x3,y3 = Transform(self,bx,by)
+			local x4,y4 = Transform(self,bx,ay)
+			
+			surface.DrawLine(x1,y1,x2,y2)
+			surface.DrawLine(x2,y2,x3,y3)
+			surface.DrawLine(x3,y3,x4,y4)
+			surface.DrawLine(x4,y4,x1,y1)
+			--surface.DrawRect(x*matrix.OffsetX,y*matrix.OffsetY,matrix.ScaleW,matrix.ScaleH)
 		end
 	end
 	if selected then
@@ -293,31 +283,12 @@ local function DrawMatrix(self,matrix)
 	else
 		surface.SetDrawColor(0,255,0,255)
 	end
-	m = Matrix()
-	m:Translate(Vector(x-4.0/self.Zoom,y-4.0/self.Zoom,0))
-	m:Scale(Vector(1/self.Zoom,1/self.Zoom,0))
-	m:Translate(Vector(-x,-y,0))
-	cam.PushModelMatrix(m, true)
-	surface.DrawRect(0,0,8,8)
-	cam.PopModelMatrix()
+	local px,py = Transform(self,0,0)
+	surface.DrawRect(px,py,8,8)
 	surface.SetDrawColor(origdraw)
-	cam.PopModelMatrix()
+	PopTransform(self)
 	
-	return MatrixDimensions(self,matrix,transformedLocal)
-end
-
-local function DrawUnion(self,union)
-	for k,v in ipairs(union.Children) do
-		if v.Type == GROUP then
-			DrawGroup(self,v)
-		elseif v.Type == UNION then
-			DrawUnion(self,v)
-		elseif v.Type == POLY then 
-			DrawPoly(self,v)
-		elseif v.Type == MATRIX then 
-			DrawMatrix(self,v)
-		end
-	end
+	return MatrixDimensions(self,matrix)
 end
 
 local function DrawGroup(self,group)
@@ -327,14 +298,11 @@ local function DrawGroup(self,group)
 	
 	
 	local angle = math.rad(group.Rotation or 0)
-	local transformedLocal = TransformOffset(self,group.X or 0,group.Y or 0)
-	self.LocalX = self.LocalX + transformedLocal[1]
-	self.LocalY = self.LocalY + transformedLocal[2]
-	PushTransform(self,math.cos(angle),
+	PushTransform(self,group.X or 0,group.Y or 0,math.cos(angle),
 	math.sin(angle),
 	-math.sin(angle),
 	math.cos(angle))
-	PushTransform(self,1,
+	PushTransform(self,0,0,1,
 	-(group.SkewX or 0),
 	(group.SkewY or 0),
 	1)
@@ -363,20 +331,6 @@ local function DrawGroup(self,group)
 			maxx, maxy = math.max(nmaxx, maxx or nmaxx), math.max(nmaxy, maxy or nmaxy)
 		end
 	end
-	--m:Translate(Vector(x+p.x-4.0/self.Zoom,y+p.y-4.0/self.Zoom,0))
-	--m:Scale(Vector(1/self.Zoom,1/self.Zoom,0))
-	--m:Translate(Vector(-x,-y,0))
-	local x, y = self:LocalToScreen(0,0)
-	local m = Matrix()
-	m:Translate(Vector(x,y,0))
-	m:Mul(Matrix({
-		{self.LocalXX/self.Zoom,self.LocalXY/self.Zoom,0,self.LocalX + transformedLocal[1]},
-		{self.LocalYX/self.Zoom,self.LocalYY/self.Zoom,0,self.LocalY + transformedLocal[2]},
-		{0,0,1,0},
-		{0,0,0,1}
-	}))
-	m:Translate(Vector(-x,-y,0))
-	--cam.PushModelMatrix(m,true)
 	if group.HasColor then
 		surface.SetDrawColor(group.R or 255,group.G or 255,group.B or 255,group.A or 255)
 	else
@@ -385,10 +339,8 @@ local function DrawGroup(self,group)
 	if minx ~= nil then
 		surface.DrawOutlinedRect(minx,miny,(maxx-minx),(maxy-miny))
 	end
-	--cam.PopModelMatrix()
 	PopTransform(self)
-	self.LocalX = self.LocalX - transformedLocal[1]
-	self.LocalY = self.LocalY - transformedLocal[2]
+	PopTransform(self)
 
 
 	return minx,miny,maxx,maxy
@@ -750,7 +702,7 @@ end
 
 
 function Editor:GetPolyVertAtPoly(x, y, poly)
-	local x,y = (x)*self.Zoom, (y)*self.Zoom 
+	local x,y = (x-poly.X)*self.Zoom, (y-poly.Y)*self.Zoom
 	for i,v in ipairs(poly.Poly) do
 		local vx = v.x*self.Zoom
 		local vy = v.y*self.Zoom
@@ -760,21 +712,31 @@ function Editor:GetPolyVertAtPoly(x, y, poly)
 		end
 		
 	end
-	if math.abs(x) < 4 and math.abs(y) < 4 then
+	if math.abs(x-4) < 4 and math.abs(y-4) < 4 then
 		return poly, 0
 	end
 	return nil, nil
 end
 
 function Editor:GetPolyVertAtGroup(x, y, group)
+	local angle = math.rad(group.Rotation or 0)
+	PushTransform(self,-group.X or 0,-group.Y or 0,math.cos(-angle),
+	math.sin(-angle),
+	-math.sin(-angle),
+	math.cos(-angle))
+	PushTransform(self,0,0,1,
+	(group.SkewX or 0),
+	-(group.SkewY or 0),
+	1)
+	local x,y = Transform(self,x,y)
 	for i,v in ipairs(group.Children) do
 		if v.Type == GROUP or v.Type == UNION then
-			ri, rv, g, gi = self:GetPolyVertAtGroup(x-v.X, y-v.Y, v)
+			ri, rv, g, gi = self:GetPolyVertAtGroup(x, y, v)
 			if ri then
 				return ri, rv, g, gi
 			end
 		elseif v.Type == POLY then
-			ri, rv = self:GetPolyVertAtPoly(x-v.X, y-v.Y, v)
+			ri, rv = self:GetPolyVertAtPoly(x, y, v)
 			if ri then
 				return ri, rv, group, i
 			end
@@ -785,6 +747,8 @@ function Editor:GetPolyVertAtGroup(x, y, group)
 		end
 		
 	end
+	PopTransform(self)
+	PopTransform(self)
 	return nil, nil, nil, nil
 end
 
@@ -800,15 +764,22 @@ function Editor:SelectSegmentsAtGroup(x1, y1, x2, y2, group)
 		Type = GROUP,
 		Children = {}
 	}
-	local x1 = x1-group.X
-	local y1 = y1-group.Y
-	local x2 = x2-group.X
-	local y2 = y2-group.Y
+	
+	local angle = math.rad(group.Rotation or 0)
+	PushTransform(self,group.X or 0,group.Y or 0,math.cos(angle),
+	math.sin(angle),
+	-math.sin(angle),
+	math.cos(angle))
+	PushTransform(self,0,0,1,
+	-(group.SkewX or 0),
+	(group.SkewY or 0),
+	1)
 	for i,v in ipairs(group.Children) do
 		if v.Type == GROUP or v.Type == UNION then
 			sel.Children[#sel.Children+1] = self:SelectSegmentsAtGroup(x1, y1, x2, y2, v)
 		elseif v.Type == POLY then
-			if v.X >= x1 and v.Y >= y1 and v.X <= x2 and v.Y <= y2 then
+			local vx,vy = Transform(self,v.X,v.Y)
+			if vx >= x1 and vy >= y1 and vx <= x2 and vy <= y2 then
 				sel.Children[#sel.Children+1] = v
 			end
 		end
@@ -819,6 +790,8 @@ function Editor:SelectSegmentsAtGroup(x1, y1, x2, y2, group)
 	--if #sel.Children == 1 then
 	--	return sel.Children[1]
 	--end
+	PopTransform(self)
+	PopTransform(self)
 	return nil
 end
 
@@ -860,9 +833,9 @@ end
 function Editor:OnMousePressed(code)
 	self:RequestFocus() --Fix for weird bug, remove once resolved
 
+	ResetTransform(self)
 	if code == MOUSE_LEFT then
 		self.MouseDown = true
-
 		--double click detection
 		local doubleClick
 		if self.LastClick then
@@ -920,11 +893,12 @@ function Editor:OnMousePressed(code)
 		-- PLANE DRAGGING
 		self.DraggingWorld = true
 	end
+	ResetTransform(self)
 end
 
 function Editor:OnMouseReleased(code)
 	local x, y = self:ScrToPos(self:CursorPos())
-
+	ResetTransform(self)
 	if code == MOUSE_LEFT then
 		self.MouseDown = false
 		self.DraggingNode = nil
@@ -936,7 +910,7 @@ function Editor:OnMouseReleased(code)
 	elseif code == MOUSE_RIGHT then
 		self.DraggingWorld = false
 	end
-
+	ResetTransform(self)
 end
 
 -- UTILITY

@@ -89,33 +89,22 @@ function ENT:Transform(x,y)
 	}
 end
 
-function ENT:TransformOffset(x,y)
-	return {
-		x*self.LocalXX+y*self.LocalXY,
-		x*self.LocalYX+y*self.LocalYY
-	}
-end
-
-function ENT:GetTransformMatrix(x,y)
-	return Matrix({
-		{x*self.LocalXX,y*self.LocalXY,0,self.LocalX},
-		{x*self.LocalYX,y*self.LocalYY,0,self.LocalY},
-		{0,0,1,0},
-		{0,0,0,1}
-	})
-end
-
-function ENT:PushTransform(XX,XY,YX,YY)
-	self.TransformStack[#self.TransformStack + 1] = {self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY}
+function ENT:PushTransform(X,Y,XX,XY,YX,YY)
+	self.TransformStack[#self.TransformStack + 1] = {self.LocalX,self.LocalY,self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY}
 	local oXX = self.LocalXX
 	local oXY = self.LocalXY
 	local oYX = self.LocalYX
 	local oYY = self.LocalYY
 	
+	local nX = X*oXX+Y*oXY
+	local nY = X*oYX+Y*oYY
 	local nXX = oXX*XX + oXY*YX
 	local nXY = oXY*YY + oXX*XY
 	local nYX = oYX*XX + oYY*YX
 	local nYY = oYY*YY + oYX*XY
+	
+	self.LocalX = self.LocalX+nX
+	self.LocalY = self.LocalY+nY
 	
 	self.LocalXX = nXX
 	self.LocalXY = nXY
@@ -124,7 +113,7 @@ function ENT:PushTransform(XX,XY,YX,YY)
 end
 
 function ENT:PopTransform()
-	self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY = unpack(self.TransformStack[#self.TransformStack])
+	self.LocalX,self.LocalY,self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY = unpack(self.TransformStack[#self.TransformStack])
 	self.TransformStack[#self.TransformStack] = nil
 end
 
@@ -164,9 +153,7 @@ end
 
 function ENT:DrawPoly(poly)
 	--surface.SetDrawColor(self.Cr,self.Cg,self.Cb,self.Fade[self.BitIndex]*255)
-	local transformedLocal = self:TransformOffset(poly.X or 0,poly.Y or 0)
-	self.LocalX = self.LocalX + transformedLocal[1]
-	self.LocalY = self.LocalY + transformedLocal[2]
+	self:PushTransform(poly.X or 0,poly.Y or 0,1,0,0,1)
 	local angle = math.rad(poly.Rotation or 0)
 	local tp = {}
 	tp = LoopToTris(poly.Poly)
@@ -174,8 +161,7 @@ function ENT:DrawPoly(poly)
 		tp[i] = self:Transform(tp[i].x,tp[i].y)
 	end
 	self:AddPoly(tp)
-	self.LocalX = self.LocalX - transformedLocal[1]
-	self.LocalY = self.LocalY - transformedLocal[2]
+	self:PopTransform()
 	self.Colors[self.BitIndex] = {self.Cr,self.Cg,self.Cb,self.Ca}
 	self.BitIndex = self.BitIndex+1
 end
@@ -184,9 +170,7 @@ function ENT:DrawMatrix(matrix)
 	for y = 0,matrix.H-1 do
 		for x = 0,matrix.W-1 do
 			
-			local transformedLocal = self:TransformOffset(matrix.X+x*matrix.OffsetX,matrix.Y+y*matrix.OffsetY)
-			self.LocalX = self.LocalX + transformedLocal[1]
-			self.LocalY = self.LocalY + transformedLocal[2]
+			self:PushTransform(matrix.X+x*matrix.OffsetX,matrix.Y+y*matrix.OffsetY,1,0,0,1)
 			--surface.SetDrawColor(self.Cr,self.Cg,self.Cb,self.Fade[self.BitIndex]*255)
 			local rect = {
 				self:Transform(0,matrix.ScaleH),
@@ -202,8 +186,7 @@ function ENT:DrawMatrix(matrix)
 			
 			
 			--surface.DrawRect(self.LocalX,self.LocalY,matrix.ScaleW,matrix.ScaleH)
-			self.LocalX = self.LocalX - transformedLocal[1]
-			self.LocalY = self.LocalY - transformedLocal[2]
+			self:PopTransform()
 			self.Colors[self.BitIndex] = {self.Cr,self.Cg,self.Cb,self.Ca}
 			self.BitIndex = self.BitIndex+1
 		end
@@ -224,9 +207,7 @@ function ENT:DrawUnion(group)
 		self.Cb = group.B or 255
 		self.Ca = group.A or 255
 	end
-	local transformedLocal = self:TransformOffset(group.X or 0,group.Y or 0)
-	self.LocalX = self.LocalX + transformedLocal[1]
-	self.LocalY = self.LocalY + transformedLocal[2]
+	self:PushTransform(group.X or 0,group.Y or 0,1,0,0,1)
 	local savedindex = self.BitIndex
 	local biggestindex = savedindex
 	for k,v in ipairs(group.Children) do
@@ -247,8 +228,7 @@ function ENT:DrawUnion(group)
 		self.BitIndex = savedindex
 	end
 	self.BitIndex = biggestindex
-	self.LocalX = self.LocalX - transformedLocal[1]
-	self.LocalY = self.LocalY - transformedLocal[2]
+	self:PopTransform()
 	self.Cr = oCrq
 	self.Cg = oCg
 	self.Cb = oCb
@@ -269,14 +249,11 @@ function ENT:DrawGroup(group)
 	end
 	
 	local angle = math.rad(group.Rotation or 0)
-	local transformedLocal = self:TransformOffset(group.X or 0,group.Y or 0)
-	self.LocalX = self.LocalX + transformedLocal[1]
-	self.LocalY = self.LocalY + transformedLocal[2]
-	self:PushTransform(math.cos(angle),
+	self:PushTransform(group.X, group.Y, math.cos(angle),
 	math.sin(angle),
 	-math.sin(angle),
 	math.cos(angle))
-	self:PushTransform(1,
+	self:PushTransform(0,0,1,
 	-(group.SkewX or 0),
 	(group.SkewY or 0),
 	1)
@@ -296,8 +273,7 @@ function ENT:DrawGroup(group)
 		end
 	end
 	self:PopTransform()
-	self.LocalX = self.LocalX - transformedLocal[1]
-	self.LocalY = self.LocalY - transformedLocal[2]
+	self:PopTransform()
 	self.Cr = oCr
 	self.Cg = oCg
 	self.Cb = oCb

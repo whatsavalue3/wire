@@ -1088,6 +1088,30 @@ function Editor:InitComponents()
 	self.C.GroupProps:Dock(FILL)
 	self.C.GroupProps:DockMargin(2, 0, 2, 2)
 	self.C.GroupProps:SetLabel("Collection Properties")
+
+	self.C.Group_SkewX = self.C.GroupProps:NumberWang("Skew X",nil,-16,16,6)
+	self.C.GroupProps:AddItem(self.C.Group_SkewX)
+	function self.C.Group_SkewX.OnValueChanged(wang, val)
+		local editor = self:GetCurrentEditor()
+		if editor.SelectedSegment == nil then return end
+		editor.SelectedSegment.SkewX = val
+	end
+	
+	self.C.Group_SkewY = self.C.GroupProps:NumberWang("Skew Y",nil,-16,16,6)
+	self.C.GroupProps:AddItem(self.C.Group_SkewY)
+	function self.C.Matrix_H.OnValueChanged(wang, val)
+		local editor = self:GetCurrentEditor()
+		if editor.SelectedSegment == nil then return end
+		editor.SelectedSegment.SkewY = val
+	end
+	
+	self.C.Group_Rotation = self.C.GroupProps:NumberWang("Skew X",nil,-16,16,6)
+	self.C.GroupProps:AddItem(self.C.Group_Rotation)
+	function self.C.Group_Rotation.OnValueChanged(wang, val)
+		local editor = self:GetCurrentEditor()
+		if editor.SelectedSegment == nil then return end
+		editor.SelectedSegment.Rotation = val
+	end
 	
 	self.C.Group_HasColor = self.C.GroupProps:CheckBox("Has color?",nil)
 	function self.C.Group_HasColor.OnChange(wang, val)
@@ -1106,6 +1130,7 @@ function Editor:InitComponents()
 		editor.SelectedSegment.B = col.b
 		editor.SelectedSegment.A = col.a
 	end
+	
 	
 	
 	self.C.PropList:AddItem(self.C.EditorProps)
