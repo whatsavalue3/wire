@@ -208,6 +208,8 @@ end
 
 local function DrawPoly(self,poly)
 	local selected = poly == self.SelectedSegment
+	local hoveredvert = poly == self.HoveredPvKey
+	local hoverededge = poly == self.HoveredPeKey
 	PushTransform(self,poly.X or 0,poly.Y or 0,1,0,0,1)
 	local origdraw = surface.GetDrawColor()
 	if selected then
@@ -218,17 +220,30 @@ local function DrawPoly(self,poly)
 	
 	for i,p in ipairs(poly.Poly) do
 		local op = poly.Poly[i%#poly.Poly+1]
-		local x1,y1 = Transform(self,p.x-0.5,p.y-0.5)
-		local x2,y2 = Transform(self,op.x-0.5,op.y-0.5)
-		surface.DrawLine(x1+self.Zoom/2,y1+self.Zoom/2,x2+self.Zoom/2,y2+self.Zoom/2)
+		local x1,y1 = Transform(self,p.x,p.y)
+		local x2,y2 = Transform(self,op.x,op.y)
+		if hoverededge and i == self.HoveredPeIndex then
+			surface.SetDrawColor(255,0,255,255)
+			surface.DrawLine(x1,y1,x2,y2)
+			if selected then
+				surface.SetDrawColor(255,192,192,255)
+			else
+				surface.SetDrawColor(255,255,255,255)
+			end
+		else
+			surface.DrawLine(x1,y1,x2,y2)
+		end
 	end
 	
 	surface.SetDrawColor(255,255,0,255)
 	for i,p in ipairs(poly.Poly) do
-		local selectedvert = i == self.SelectedVert and selected
 		local m = Matrix()
 		local px,py = Transform(self,p.x,p.y)
-		if selectedvert then
+		if hoveredvert and i == self.HoveredPvIndex then
+			surface.SetDrawColor(255,0,255,255)
+			surface.DrawRect(px-4,py-4,8,8)
+			surface.SetDrawColor(255,255,0,255)
+		elseif selected and i == self.SelectedVert then
 			surface.SetDrawColor(255,0,0,255)
 			surface.DrawRect(px-4,py-4,8,8)
 			surface.SetDrawColor(255,255,0,255)
@@ -236,7 +251,9 @@ local function DrawPoly(self,poly)
 			surface.DrawRect(px-4,py-4,8,8)
 		end
 	end
-	if selected then
+	if hoveredvert and self.HoveredPvIndex == 0 then
+		surface.SetDrawColor(255,0,255,255)
+	elseif selected then
 		surface.SetDrawColor(0,255,255,255)
 	else
 		surface.SetDrawColor(0,255,0,255)
@@ -251,6 +268,7 @@ end
 
 local function DrawMatrix(self,matrix)
 	local selected = matrix == self.SelectedSegment
+	local hovered = matrix == self.HoveredPvKey
 	
 	PushTransform(self,matrix.X or 0,matrix.Y or 0,1,0,0,1)
 	
@@ -278,7 +296,9 @@ local function DrawMatrix(self,matrix)
 			--surface.DrawRect(x*matrix.OffsetX,y*matrix.OffsetY,matrix.ScaleW,matrix.ScaleH)
 		end
 	end
-	if selected then
+	if hovered then
+		surface.SetDrawColor(255,0,255,255)
+	elseif selected then
 		surface.SetDrawColor(0,255,255,255)
 	else
 		surface.SetDrawColor(0,255,0,255)
@@ -392,7 +412,8 @@ function Editor:Paint()
 	local wx, wy = self:ScrToPos(x, y)
 	
 	if self.DraggingPolyVert then
-		
+		self.LocalX,self.LocalY,self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY = unpack(self.DraggingPolyVert[5])
+		wx, wy = Transform(self,wx, wy)
 		if self.DraggingPolyVert[2] == 0 then
 			local poly = self.DraggingPolyVert[1]
 			local origX = poly.X
@@ -419,8 +440,14 @@ function Editor:Paint()
 		end
 	end
 	
+	
 	self:PaintGrid()
 	
+	ResetTransform(self)
+	self.HoveredPvKey,self.HoveredPvIndex = self:GetPolyVertAt(wx, wy)
+	if self.HoveredPvKey == nil then
+		self.HoveredPeKey,self.HoveredPeIndex = self:GetPolyEdgeAt(wx, wy)
+	end
 	
 	self.LocalXX = self.Zoom
 	self.LocalXY = 0
@@ -455,7 +482,6 @@ function Editor:Paint()
 	end
 	
 	DisableClipping(false)
-	--self:GetPolyVertAt(wx,wy)
 	local x, y = self:CursorPos()
 	self.LastMousePos = { x, y }
 	
@@ -503,6 +529,8 @@ function Editor:Paint()
 				self.SelectedSegment.A or 255))
 		end
 	end
+	
+	
 	
 end
 
@@ -677,8 +705,16 @@ function Editor:GetPolyEdgeAtPoly(x, y, poly)
 end
 
 function Editor:GetPolyEdgeAtGroup(x, y, group)
-	local x = x-group.X
-	local y = y-group.Y
+	local angle = math.rad(group.Rotation or 0)
+	PushTransform(self,0,0,math.cos(-angle),
+	math.sin(-angle),
+	-math.sin(-angle),
+	math.cos(-angle))
+	PushTransform(self,0,0,1,
+	(group.SkewX or 0),
+	-(group.SkewY or 0),
+	1)
+	local x,y = Transform(self,x-group.X,y-group.Y)
 	for i,v in ipairs(group.Children) do
 		if v.Type == GROUP or v.Type == UNION  then
 			ri, rv, ex, ey = self:GetPolyEdgeAtGroup(x, y, v)
@@ -693,6 +729,8 @@ function Editor:GetPolyEdgeAtGroup(x, y, group)
 		end
 		
 	end
+	PopTransform(self)
+	PopTransform(self)
 	return nil, nil
 end
 
@@ -706,13 +744,12 @@ function Editor:GetPolyVertAtPoly(x, y, poly)
 	for i,v in ipairs(poly.Poly) do
 		local vx = v.x*self.Zoom
 		local vy = v.y*self.Zoom
-		surface.DrawRect(vx-x-4,vy-y-4,8,8)
 		if math.abs(vx-x) < 4 and math.abs(vy-y) < 4 then
 			return poly, i
 		end
 		
 	end
-	if math.abs(x-4) < 4 and math.abs(y-4) < 4 then
+	if math.abs(x+4) < 4 and math.abs(y+4) < 4 then
 		return poly, 0
 	end
 	return nil, nil
@@ -720,7 +757,7 @@ end
 
 function Editor:GetPolyVertAtGroup(x, y, group)
 	local angle = math.rad(group.Rotation or 0)
-	PushTransform(self,-group.X or 0,-group.Y or 0,math.cos(-angle),
+	PushTransform(self,0,0,math.cos(-angle),
 	math.sin(-angle),
 	-math.sin(-angle),
 	math.cos(-angle))
@@ -728,7 +765,7 @@ function Editor:GetPolyVertAtGroup(x, y, group)
 	(group.SkewX or 0),
 	-(group.SkewY or 0),
 	1)
-	local x,y = Transform(self,x,y)
+	local x,y = Transform(self,x-group.X,y-group.Y)
 	for i,v in ipairs(group.Children) do
 		if v.Type == GROUP or v.Type == UNION then
 			ri, rv, g, gi = self:GetPolyVertAtGroup(x, y, v)
@@ -741,7 +778,7 @@ function Editor:GetPolyVertAtGroup(x, y, group)
 				return ri, rv, group, i
 			end
 		elseif v.Type == MATRIX then
-			if math.abs(x-v.X)*self.Zoom < 4 and math.abs(y-v.Y)*self.Zoom < 4 then
+			if math.abs((x-v.X)*self.Zoom - 4) < 4 and math.abs((y-v.Y)*self.Zoom - 4) < 4 then
 				return v, 0, group, i
 			end
 		end
@@ -849,6 +886,7 @@ function Editor:OnMousePressed(code)
 		local pvKey, pvIndex, pvGroup, pvGroupIndex = self:GetPolyVertAt(x, y)
 		
 		if pvKey then
+			local px,py = Transform(self,x,y)
 			if control then
 				if pvIndex ~= 0 then
 					table.remove(pvKey.Poly,pvIndex)
@@ -864,19 +902,21 @@ function Editor:OnMousePressed(code)
 				end
 			else
 				if pvIndex == 0 then
-					self.DraggingPolyVert = {pvKey,pvIndex,x-pvKey.X,y-pvKey.Y}
+					self.DraggingPolyVert = {pvKey,pvIndex,px,py,{self.LocalX+pvKey.X,self.LocalY+pvKey.Y,self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY}}
 				else
 					local point = pvKey.Poly[pvIndex]
-					self.DraggingPolyVert = {pvKey,pvIndex,x - point.x, y - point.y}
+					
+					self.DraggingPolyVert = {pvKey,pvIndex,px-point.x,py-point.y,{self.LocalX,self.LocalY,self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY}}
 				end
 				
 			end
 		elseif not control then
+			ResetTransform(self)
 			local peKey, peIndex, ex, ey = self:GetPolyEdgeAt(x, y)
-			
+			local px,py = Transform(self,x,y)
 			if peKey then
 				table.insert(peKey.Poly,peIndex+1,{x=ex,y=ey})
-				self.DraggingPolyVert = {peKey,peIndex+1,x-ex,y-ey}
+				self.DraggingPolyVert = {peKey,peIndex+1,px-ex,py-ey,{self.LocalX,self.LocalY,self.LocalXX,self.LocalXY,self.LocalYX,self.LocalYY}}
 			end
 		end
 		self.SelectedSegment = nil
