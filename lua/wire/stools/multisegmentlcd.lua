@@ -94,6 +94,17 @@ if SERVER then
 	
 	net.Receive("wire_multisegmentlcd_tool_upload", function(len, ply)
 		local ent = ents.GetByIndex(net.ReadUInt(16))
+
+		if not IsValid(ent) or ent:GetClass() ~= "gmod_wire_multisegmentlcd" then
+			WireLib.AddNotify(ply, "MSLCD: Invalid MSLCD specified. Upload aborted.", NOTIFY_ERROR, 7, NOTIFYSOUND_ERROR1)
+			return
+		end
+
+		if not WireLib.CanTool(ply, ent, "wire_multisegmentlcd") then
+			WireLib.AddNotify(ply, "MSLCD: You are not allowed to upload to the target MSLCD. Upload aborted.", NOTIFY_ERROR, 7, NOTIFYSOUND_ERROR1)
+			return
+		end
+		
 		local sz = net.ReadUInt(16)
 		local data = net.ReadData(sz)
 		local ok, data = pcall(util.Decompress, data, 1024*1024)
